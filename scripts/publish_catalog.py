@@ -271,16 +271,23 @@ def main():
     fetched, skipped = discord_entries(fetch_discord())
     if skipped:
         print(json.dumps({"discord_skipped_reason_counts": skipped}, sort_keys=True, separators=(",", ":")), file=sys.stderr)
-    additions = {}
-    for entry in fetched + manual:
+    additions, drifted = {}, {}
+    for entry, reviewed in [(item, False) for item in fetched] + [(item, True) for item in manual]:
         ident = entry["id"]
         if ident in previous:
             if previous[ident] != entry:
-                raise ValueError(f"published ID is immutable and changed: {ident}")
+                if reviewed:
+                    raise ValueError(f"published ID is immutable and changed: {ident}")
+                # Discord rewrites display names and executable paths in place. A released entry is
+                # append-only for clients, so keep the first published value and report the drift.
+                drifted[ident] = sorted(field for field in entry if previous[ident].get(field) != entry[field])
             continue
         if ident in additions and additions[ident] != entry:
             raise ValueError(f"ID collision across sources: {ident}")
         additions[ident] = entry
+    if drifted:
+        print(json.dumps({"published_entry_drift": dict(sorted(drifted.items()))},
+                         sort_keys=True, separators=(",", ":")), file=sys.stderr)
     if not additions:
         print(json.dumps({"changed": False, "revision": old_revision}, separators=(",", ":")))
         return 0
